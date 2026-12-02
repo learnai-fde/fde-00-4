@@ -55,7 +55,7 @@ def test_foreign_key_enforced_on_invalid_assignee() -> None:
     with pytest.raises(sqlite3.IntegrityError):
         create_ticket(
             conn,
-            external_key="SUP-999",
+            external_key="FK-CHECK-99999",
             subject="Invalid assignee reference",
             status="open",
             assignee_id=99999,
@@ -68,7 +68,7 @@ def test_check_constraint_rejects_invalid_status() -> None:
     with pytest.raises(sqlite3.IntegrityError):
         create_ticket(
             conn,
-            external_key="SUP-998",
+            external_key="CHK-INVALID-STATUS",
             subject="Invalid status check",
             status="unknown",
         )
@@ -113,7 +113,7 @@ def test_on_delete_set_null_preserves_ticket_and_clears_assignee() -> None:
 
     created = create_ticket(
         conn,
-        external_key="SUP-105",
+        external_key="SET-NULL-105",
         subject="Historical ticket check",
         status="open",
         assignee_id=asha_id,
@@ -127,7 +127,7 @@ def test_on_delete_set_null_preserves_ticket_and_clears_assignee() -> None:
         (created.id,),
     ).fetchone()
     assert ticket is not None
-    assert ticket["external_key"] == "SUP-105"
+    assert ticket["external_key"] == "SET-NULL-105"
     assert ticket["assignee_id"] is None
     conn.close()
 
