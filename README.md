@@ -13,6 +13,9 @@ Companion repository for LearnAI.dev: FDE Roadmap, Module 00.4.
 
 ```text
 fde-00-4/
+├── .github/
+│   └── workflows/
+│       └── pytest.yml
 ├── .env.example
 ├── .gitignore
 ├── pyproject.toml
