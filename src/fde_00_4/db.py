@@ -65,16 +65,21 @@ class TicketRecord(BaseModel):
     assignee_email: Optional[str] = None
 
 
-def connect_db(config: DatabaseConfig) -> sqlite3.Connection:
-    """Open a connection with foreign keys enforced."""
-    if config.database_path != ":memory:":
-        db_file = Path(config.database_path)
+def get_connection(db_path: str) -> sqlite3.Connection:
+    """Open a SQLite connection with row access and foreign keys enabled."""
+    if db_path != ":memory:":
+        db_file = Path(db_path)
         db_file.parent.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(config.database_path)
+    conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
+
+
+def connect_db(config: DatabaseConfig) -> sqlite3.Connection:
+    """Open a connection using a validated DatabaseConfig instance."""
+    return get_connection(config.database_path)
 
 
 def apply_schema(conn: sqlite3.Connection) -> None:
@@ -191,6 +196,38 @@ def get_tickets_by_status(conn: sqlite3.Connection, status: str) -> list[TicketR
         ORDER BY t.id ASC
         """,
         (status,),
+    ).fetchall()
+
+    return [
+        TicketRecord(
+            id=row["id"],
+            external_key=row["external_key"],
+            subject=row["subject"],
+            status=row["status"],
+            assignee_id=row["assignee_id"],
+            assignee_email=row["assignee_email"],
+        )
+        for row in rows
+    ]
+
+
+def get_tickets_by_assignee(conn: sqlite3.Connection, assignee_id: int) -> list[TicketRecord]:
+    """Query tickets for a given assignee ID using a bound parameter."""
+    rows = conn.execute(
+        """
+        SELECT
+            t.id,
+            t.external_key,
+            t.subject,
+            t.status,
+            t.assignee_id,
+            u.email AS assignee_email
+        FROM tickets AS t
+        LEFT JOIN users AS u ON u.id = t.assignee_id
+        WHERE t.assignee_id = ?
+        ORDER BY t.id ASC
+        """,
+        (assignee_id,),
     ).fetchall()
 
     return [
