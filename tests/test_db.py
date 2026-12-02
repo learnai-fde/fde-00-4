@@ -10,6 +10,7 @@ from fde_00_4.db import (
     apply_schema,
     connect_db,
     create_ticket,
+    explain_tickets_by_status,
     get_tickets_by_status,
     seed_sample_data,
     transfer_ticket_assignee,
@@ -39,6 +40,15 @@ def test_schema_creates_expected_indexes() -> None:
     conn.close()
 
 
+def test_explain_query_plan_uses_status_index() -> None:
+    conn = make_memory_db()
+    details = explain_tickets_by_status(conn, "open")
+    combined = " ".join(details)
+    assert "SEARCH" in combined.upper()
+    assert "idx_tickets_status" in combined
+    conn.close()
+
+
 def test_foreign_key_enforced_on_invalid_assignee() -> None:
     conn = make_memory_db()
     with pytest.raises(sqlite3.IntegrityError):
@@ -52,6 +62,37 @@ def test_foreign_key_enforced_on_invalid_assignee() -> None:
     conn.close()
 
 
+def test_check_constraint_rejects_invalid_status() -> None:
+    conn = make_memory_db()
+    with pytest.raises(sqlite3.IntegrityError):
+        create_ticket(
+            conn,
+            external_key="SUP-998",
+            subject="Invalid status check",
+            status="unknown",
+        )
+    conn.close()
+
+
+def test_on_delete_set_null_preserves_ticket_and_clears_assignee() -> None:
+    conn = make_memory_db()
+    asha_id = conn.execute(
+        "SELECT id FROM users WHERE email = ?",
+        ("asha@example.com",),
+    ).fetchone()["id"]
+
+    with conn:
+        conn.execute("DELETE FROM users WHERE id = ?", (asha_id,))
+
+    ticket = conn.execute(
+        "SELECT external_key, assignee_id FROM tickets WHERE external_key = ?",
+        ("SUP-101",),
+    ).fetchone()
+    assert ticket is not None
+    assert ticket["assignee_id"] is None
+    conn.close()
+
+
 def test_parameterized_query_filters_by_status_and_blocks_injection() -> None:
     conn = make_memory_db()
 
@@ -60,7 +101,6 @@ def test_parameterized_query_filters_by_status_and_blocks_injection() -> None:
     assert open_tickets[0].external_key == "SUP-101"
     assert open_tickets[0].assignee_email == "asha@example.com"
 
-    # SQL injection payload passed as a bound parameter is treated as literal text
     injected_results = get_tickets_by_status(conn, "open' OR '1'='1")
     assert injected_results == []
     conn.close()
@@ -68,6 +108,10 @@ def test_parameterized_query_filters_by_status_and_blocks_injection() -> None:
 
 def test_transaction_rolls_back_on_error() -> None:
     conn = make_memory_db()
+    original_assignee = conn.execute(
+        "SELECT assignee_id FROM tickets WHERE id = ?",
+        (1,),
+    ).fetchone()["assignee_id"]
     devon_id = conn.execute(
         "SELECT id FROM users WHERE email = ?",
         ("devon@example.com",),
@@ -85,7 +129,7 @@ def test_transaction_rolls_back_on_error() -> None:
         "SELECT assignee_id FROM tickets WHERE id = ?",
         (1,),
     ).fetchone()
-    assert ticket["assignee_id"] != devon_id
+    assert ticket["assignee_id"] == original_assignee
     conn.close()
 
 
