@@ -11,6 +11,7 @@ from fde_00_4.db import (
     connect_db,
     create_ticket,
     explain_tickets_by_status,
+    get_tickets_by_assignee,
     get_tickets_by_status,
     seed_sample_data,
     transfer_ticket_assignee,
@@ -74,6 +75,35 @@ def test_check_constraint_rejects_invalid_status() -> None:
     conn.close()
 
 
+def test_get_tickets_by_assignee_existing_empty_and_deleted_user() -> None:
+    conn = make_memory_db()
+    asha_id = conn.execute(
+        "SELECT id FROM users WHERE email = ?",
+        ("asha@example.com",),
+    ).fetchone()["id"]
+    ira_id = conn.execute(
+        "SELECT id FROM users WHERE email = ?",
+        ("ira@example.com",),
+    ).fetchone()["id"]
+
+    asha_tickets = get_tickets_by_assignee(conn, asha_id)
+    assert [t.external_key for t in asha_tickets] == ["SUP-101", "SUP-102"]
+
+    assert get_tickets_by_assignee(conn, ira_id) == []
+
+    with conn:
+        conn.execute("DELETE FROM users WHERE id = ?", (asha_id,))
+
+    assert get_tickets_by_assignee(conn, asha_id) == []
+
+    remaining = conn.execute(
+        "SELECT external_key, assignee_id FROM tickets WHERE external_key IN ('SUP-101', 'SUP-102') ORDER BY external_key"
+    ).fetchall()
+    assert len(remaining) == 2
+    assert all(row["assignee_id"] is None for row in remaining)
+    conn.close()
+
+
 def test_on_delete_set_null_preserves_ticket_and_clears_assignee() -> None:
     conn = make_memory_db()
     asha_id = conn.execute(
@@ -81,14 +111,23 @@ def test_on_delete_set_null_preserves_ticket_and_clears_assignee() -> None:
         ("asha@example.com",),
     ).fetchone()["id"]
 
+    created = create_ticket(
+        conn,
+        external_key="SUP-105",
+        subject="Historical ticket check",
+        status="open",
+        assignee_id=asha_id,
+    )
+
     with conn:
         conn.execute("DELETE FROM users WHERE id = ?", (asha_id,))
 
     ticket = conn.execute(
-        "SELECT external_key, assignee_id FROM tickets WHERE external_key = ?",
-        ("SUP-101",),
+        "SELECT external_key, assignee_id FROM tickets WHERE id = ?",
+        (created.id,),
     ).fetchone()
     assert ticket is not None
+    assert ticket["external_key"] == "SUP-105"
     assert ticket["assignee_id"] is None
     conn.close()
 
