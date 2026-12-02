@@ -1,0 +1,106 @@
+"""Tests for relational schema, indexes, transactions, and safe parameterized queries."""
+
+import sqlite3
+
+import pytest
+from pydantic import ValidationError
+
+from fde_00_4.db import (
+    DatabaseConfig,
+    apply_schema,
+    connect_db,
+    create_ticket,
+    get_tickets_by_status,
+    seed_sample_data,
+    transfer_ticket_assignee,
+)
+
+
+def make_memory_db() -> sqlite3.Connection:
+    conn = connect_db(DatabaseConfig(database_path=":memory:"))
+    apply_schema(conn)
+    seed_sample_data(conn)
+    return conn
+
+
+def test_config_rejects_empty_path() -> None:
+    with pytest.raises(ValidationError):
+        DatabaseConfig(database_path="   ")
+
+
+def test_schema_creates_expected_indexes() -> None:
+    conn = make_memory_db()
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'tickets'"
+    ).fetchall()
+    index_names = {row["name"] for row in rows}
+    assert "idx_tickets_status" in index_names
+    assert "idx_tickets_assignee_id" in index_names
+    conn.close()
+
+
+def test_foreign_key_enforced_on_invalid_assignee() -> None:
+    conn = make_memory_db()
+    with pytest.raises(sqlite3.IntegrityError):
+        create_ticket(
+            conn,
+            external_key="SUP-999",
+            subject="Invalid assignee reference",
+            status="open",
+            assignee_id=99999,
+        )
+    conn.close()
+
+
+def test_parameterized_query_filters_by_status_and_blocks_injection() -> None:
+    conn = make_memory_db()
+
+    open_tickets = get_tickets_by_status(conn, "open")
+    assert len(open_tickets) == 1
+    assert open_tickets[0].external_key == "SUP-101"
+    assert open_tickets[0].assignee_email == "asha@example.com"
+
+    # SQL injection payload passed as a bound parameter is treated as literal text
+    injected_results = get_tickets_by_status(conn, "open' OR '1'='1")
+    assert injected_results == []
+    conn.close()
+
+
+def test_transaction_rolls_back_on_error() -> None:
+    conn = make_memory_db()
+    devon_id = conn.execute(
+        "SELECT id FROM users WHERE email = ?",
+        ("devon@example.com",),
+    ).fetchone()["id"]
+
+    with pytest.raises(RuntimeError):
+        transfer_ticket_assignee(
+            conn,
+            ticket_id=1,
+            new_assignee_id=devon_id,
+            fail_before_commit=True,
+        )
+
+    ticket = conn.execute(
+        "SELECT assignee_id FROM tickets WHERE id = ?",
+        (1,),
+    ).fetchone()
+    assert ticket["assignee_id"] != devon_id
+    conn.close()
+
+
+def test_transaction_commits_valid_transfer() -> None:
+    conn = make_memory_db()
+    devon_id = conn.execute(
+        "SELECT id FROM users WHERE email = ?",
+        ("devon@example.com",),
+    ).fetchone()["id"]
+
+    transfer_ticket_assignee(conn, ticket_id=1, new_assignee_id=devon_id)
+
+    ticket = conn.execute(
+        "SELECT assignee_id FROM tickets WHERE id = ?",
+        (1,),
+    ).fetchone()
+    assert ticket["assignee_id"] == devon_id
+    conn.close()
