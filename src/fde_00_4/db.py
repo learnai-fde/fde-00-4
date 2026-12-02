@@ -175,7 +175,7 @@ def create_ticket(
 
 
 def get_tickets_by_status(conn: sqlite3.Connection, status: str) -> list[TicketRecord]:
-    """Query tickets by status using a bound parameter (never string formatting)."""
+    """Query tickets by status using a bound parameter."""
     rows = conn.execute(
         """
         SELECT
@@ -206,6 +206,20 @@ def get_tickets_by_status(conn: sqlite3.Connection, status: str) -> list[TicketR
     ]
 
 
+def explain_tickets_by_status(conn: sqlite3.Connection, status: str) -> list[str]:
+    """Return query plan details for filtering tickets by status."""
+    rows = conn.execute(
+        """
+        EXPLAIN QUERY PLAN
+        SELECT id, subject
+        FROM tickets
+        WHERE status = ?
+        """,
+        (status,),
+    ).fetchall()
+    return [row["detail"] for row in rows]
+
+
 def transfer_ticket_assignee(
     conn: sqlite3.Connection,
     ticket_id: int,
@@ -213,18 +227,16 @@ def transfer_ticket_assignee(
     fail_before_commit: bool = False,
 ) -> None:
     """Update a ticket assignee atomically inside a transaction."""
-    try:
-        with conn:
-            conn.execute(
-                """
-                UPDATE tickets
-                SET assignee_id = ?
-                WHERE id = ?
-                """,
-                (new_assignee_id, ticket_id),
-            )
-            if fail_before_commit:
-                raise RuntimeError("Simulated failure before commit")
-    except Exception:
-        conn.rollback()
-        raise
+    with conn:
+        cursor = conn.execute(
+            """
+            UPDATE tickets
+            SET assignee_id = ?
+            WHERE id = ?
+            """,
+            (new_assignee_id, ticket_id),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError(f"Ticket id {ticket_id} not found")
+        if fail_before_commit:
+            raise RuntimeError("Simulated failure before commit")
